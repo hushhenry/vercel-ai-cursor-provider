@@ -1,6 +1,6 @@
 {
   "name": "vercel-ai-cursor-provider",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Vercel AI SDK provider for Cursor (using cursor-agent)",
   "type": "module",
   "main": "./dist/index.js",

@@ -17,6 +17,32 @@ export interface CursorOptions {
 }
 
 /**
+ * Tracks accumulated text to compute deltas, matching opencode-cursor behavior.
+ */
+class DeltaTracker {
+  private lastText = "";
+  private lastThinking = "";
+
+  nextText(current: string): string {
+    const delta = this.diff(this.lastText, current);
+    this.lastText = current;
+    return delta;
+  }
+
+  nextThinking(current: string): string {
+    const delta = this.diff(this.lastThinking, current);
+    this.lastThinking = current;
+    return delta;
+  }
+
+  private diff(previous: string, current: string): string {
+    if (!previous) return current;
+    if (current.startsWith(previous)) return current.slice(previous.length);
+    return current;
+  }
+}
+
+/**
  * Builds a prompt string compatible with cursor-agent from Vercel AI SDK messages.
  */
 function buildCursorPrompt(messages: any[], tools: any[]): string {
@@ -44,7 +70,9 @@ function buildCursorPrompt(messages: any[], tools: any[]): string {
     }
     
     if (message.role === 'tool') {
-      lines.push(`TOOL_RESULT (call_id: ${message.toolCallId}): ${content}`);
+      const callId = message.toolCallId || 'unknown';
+      // Match opencode-cursor: include call_id in TOOL_RESULT
+      lines.push(`TOOL_RESULT (call_id: ${callId}): ${content}`);
     } else if (message.role === 'assistant' && message.toolCalls) {
       const tcs = message.toolCalls.map((tc: any) => 
         `tool_call(id: ${tc.toolCallId}, name: ${tc.toolName}, args: ${JSON.stringify(tc.args)})`
@@ -84,7 +112,7 @@ export class CursorLanguageModel implements LanguageModelV1 {
     const args = [
       '--print',
       '--output-format', 'stream-json',
-      '--stream-partial-output',
+      '--stream-partial-output', // Note: opencode-cursor relies on this flag
       '--workspace', workspace,
       '--model', this.modelId,
     ];
@@ -98,6 +126,7 @@ export class CursorLanguageModel implements LanguageModelV1 {
         const reader = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
         const decoder = new TextDecoder();
         let buffer = '';
+        const deltaTracker = new DeltaTracker();
 
         try {
           for await (const chunk of reader as any) {
@@ -110,12 +139,47 @@ export class CursorLanguageModel implements LanguageModelV1 {
               try {
                 const event = JSON.parse(line);
                 
+                // Handle text and thinking with DeltaTracker logic (opencode-cursor behavior)
                 if (event.type === 'assistant' || event.type === 'thinking') {
-                  const text = event.type === 'thinking' ? event.text : 
+                  const isThinking = event.type === 'thinking';
+                  const rawText = isThinking ? event.text : 
                     event.message?.content?.find((c: any) => c.type === 'text')?.text;
                   
-                  if (text) {
-                    controller.enqueue({ type: 'text-delta', textDelta: text });
+                  if (rawText) {
+                    const delta = isThinking 
+                      ? deltaTracker.nextThinking(rawText)
+                      : deltaTracker.nextText(rawText);
+                      
+                    if (delta) {
+                      // Vercel AI SDK doesn't strictly separate "thinking" in the main stream yet (often experimental)
+                      // mapping thinking to text-delta for visibility, or could use a custom part if supported.
+                      // For strict compatibility with opencode-cursor which sends "reasoning_content", 
+                      // we map it to text-delta here to ensure it's seen.
+                      controller.enqueue({ type: 'text-delta', textDelta: delta });
+                    }
+                  }
+                } 
+                
+                // Handle tool calls (opencode-cursor logic: inferToolName + args extraction)
+                if (event.type === 'tool_call') {
+                  const callId = event.call_id || Math.random().toString(36).substring(2, 11);
+                  // inferToolName logic
+                  let toolName = 'unknown';
+                  const keys = Object.keys(event.tool_call || {});
+                  if (keys.length > 0) {
+                    const key = keys[0];
+                    toolName = key.endsWith('ToolCall') ? key.slice(0, -8) : key;
+                    // Lowercase first char
+                    toolName = toolName.charAt(0).toLowerCase() + toolName.slice(1);
+                    
+                    const args = event.tool_call[key]?.args || {};
+                    
+                    controller.enqueue({
+                      type: 'tool-call',
+                      toolCallId: callId,
+                      toolName: toolName,
+                      args: args
+                    });
                   }
                 }
               } catch (e) {
