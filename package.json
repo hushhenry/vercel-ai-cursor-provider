@@ -1,0 +1,30 @@
+{
+  "name": "vercel-ai-cursor-provider",
+  "version": "0.1.0",
+  "description": "Vercel AI SDK provider for Cursor (using cursor-agent)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "vercel-ai-sdk",
+    "cursor",
+    "cursor-agent",
+    "ai-provider"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@ai-sdk/provider": "^1.1.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0",
+    "@types/node": "^20.0.0"
+  }
+}
